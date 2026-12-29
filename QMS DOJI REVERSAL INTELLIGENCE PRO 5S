@@ -1,0 +1,393 @@
+
+instrument {
+    name = "QMS DOJI REVERSAL INTELLIGENCE PRO 5S",
+    short_name = "QMS DOJI REVERSAL",
+    icon = "indicators:ATR",
+    overlay = true
+}
+
+-- ==========================================
+-- 1. CONFIGURACOES
+-- ==========================================
+
+input_group {
+    "TENDENCIA",
+
+    periodo_rapido = input(5, "EMA Rapida", input.integer, 1, 50),
+    periodo_lento = input(13, "EMA Lenta", input.integer, 2, 100)
+}
+
+input_group {
+    "DOJIS",
+
+    corpo_maximo = input(12, "Corpo maximo (%)", input.integer, 2, 25),
+    pavio_minimo = input(30, "Pavio minimo (%)", input.integer, 10, 60),
+    pavio_dominante = input(55, "Pavio dominante (%)", input.integer, 30, 90),
+    tolerancia_doji = input(15, "Tolerancia fechamento (%)", input.integer, 5, 30)
+}
+
+input_group {
+    "REJEICAO",
+
+    rejeicao_minima = input(45, "Rejeicao minima (%)", input.integer, 20, 90),
+    corpo_confirmacao = input(35, "Corpo confirmacao (%)", input.integer, 10, 90),
+    usar_martelos = input(true, "Reconhecer martelos", input.boolean)
+}
+
+input_group {
+    "SUPORTE E RESISTENCIA",
+
+    periodo_estrutura = input(30, "Periodo estrutural", input.integer, 10, 100),
+    periodo_atr = input(14, "Periodo ATR", input.integer, 2, 100),
+    fator_proximidade = input(0.35, "Proximidade ATR", input.double, 0.05, 2.00, 0.05)
+}
+
+input_group {
+    "CONFIRMACAO",
+
+    confirmar_rompimento = input(true, "Exigir rompimento do doji", input.boolean),
+    usar_tendencia = input(true, "Filtrar pela tendencia anterior", input.boolean)
+}
+
+input_group {
+    "CORES",
+
+    cor_call = input {
+        default = "#79A995",
+        type = input.color
+    },
+
+    cor_put = input {
+        default = "#BD626D",
+        type = input.color
+    }
+}
+
+-- ==========================================
+-- 2. MEDIAS E TENDENCIA
+-- ==========================================
+
+ema_rapida = ema(close, periodo_rapido)
+ema_lenta = ema(close, periodo_lento)
+
+tendencia_alta = ema_rapida > ema_lenta
+tendencia_baixa = ema_rapida < ema_lenta
+
+tendencia_anterior_alta =
+ema_rapida[1] > ema_lenta[1]
+
+tendencia_anterior_baixa =
+ema_rapida[1] < ema_lenta[1]
+
+-- ==========================================
+-- 3. ATR E VOLATILIDADE
+-- ==========================================
+
+atr_atual = atr(periodo_atr)
+
+volatilidade = max(
+    atr_atual,
+    abs(close) * 0.00001
+)
+
+faixa_proximidade =
+volatilidade * fator_proximidade
+
+-- ==========================================
+-- 4. SUPORTE E RESISTENCIA
+-- ==========================================
+
+resistencia =
+highest(high[1], periodo_estrutura)
+
+suporte =
+lowest(low[1], periodo_estrutura)
+
+perto_suporte =
+low <= suporte + faixa_proximidade
+
+perto_resistencia =
+high >= resistencia - faixa_proximidade
+
+rejeicao_suporte =
+perto_suporte and close > suporte
+
+rejeicao_resistencia =
+perto_resistencia and close < resistencia
+
+-- ==========================================
+-- 5. ESTRUTURA DOS CANDLES
+-- ==========================================
+
+amplitude = max(
+    high - low,
+    0.0000001
+)
+
+corpo = abs(close - open)
+
+pavio_superior =
+high - max(open, close)
+
+pavio_inferior =
+min(open, close) - low
+
+corpo_pct =
+corpo / amplitude * 100
+
+superior_pct =
+pavio_superior / amplitude * 100
+
+inferior_pct =
+pavio_inferior / amplitude * 100
+
+posicao_fechamento =
+(close - low) / amplitude * 100
+
+-- ==========================================
+-- 6. IDENTIFICACAO DOS DOJIS
+-- ==========================================
+
+doji_padrao =
+corpo_pct <= corpo_maximo
+
+doji_libelula =
+doji_padrao and
+inferior_pct >= pavio_dominante and
+superior_pct <= tolerancia_doji
+
+doji_lapide =
+doji_padrao and
+superior_pct >= pavio_dominante and
+inferior_pct <= tolerancia_doji
+
+doji_pernas_longas =
+doji_padrao and
+superior_pct >= pavio_minimo and
+inferior_pct >= pavio_minimo
+
+doji_comum =
+doji_padrao and
+not doji_libelula and
+not doji_lapide and
+not doji_pernas_longas
+
+-- ==========================================
+-- 7. MARTelos E REJEICAO
+-- ==========================================
+
+martelo_alta =
+usar_martelos and
+inferior_pct >= rejeicao_minima and
+superior_pct <= 25 and
+corpo_pct > corpo_maximo and
+posicao_fechamento >= 55
+
+martelo_baixa =
+usar_martelos and
+superior_pct >= rejeicao_minima and
+inferior_pct <= 25 and
+corpo_pct > corpo_maximo and
+posicao_fechamento <= 45
+
+-- ==========================================
+-- 8. CONTEXTO ANTERIOR
+-- ==========================================
+
+contexto_compra =
+not usar_tendencia or
+tendencia_anterior_baixa
+
+contexto_venda =
+not usar_tendencia or
+tendencia_anterior_alta
+
+-- ==========================================
+-- 9. REJEICAO DOS NIVEIS
+-- ==========================================
+
+rejeicao_compra =
+perto_suporte and
+close > open and
+posicao_fechamento >= 50
+
+rejeicao_venda =
+perto_resistencia and
+close < open and
+posicao_fechamento <= 50
+
+-- ==========================================
+-- 10. CANDIDATOS DE REVERSAO
+-- ==========================================
+
+doji_compra =
+(
+    doji_libelula or
+    doji_pernas_longas or
+    doji_comum
+) and
+contexto_compra and
+(
+    rejeicao_suporte or
+    (
+        perto_suporte and
+        inferior_pct >= pavio_minimo
+    )
+)
+
+doji_venda =
+(
+    doji_lapide or
+    doji_pernas_longas or
+    doji_comum
+) and
+contexto_venda and
+(
+    rejeicao_resistencia or
+    (
+        perto_resistencia and
+        superior_pct >= pavio_minimo
+    )
+)
+
+candidato_call =
+doji_compra or
+(
+    martelo_alta and
+    contexto_compra and
+    rejeicao_suporte
+)
+
+candidato_put =
+doji_venda or
+(
+    martelo_baixa and
+    contexto_venda and
+    rejeicao_resistencia
+)
+
+-- ==========================================
+-- 11. MEMORIA DOS CANDIDATOS
+-- ==========================================
+
+memoria_call = make_series()
+memoria_put = make_series()
+
+if candidato_call then
+    memoria_call:set(1)
+else
+    memoria_call:set(0)
+end
+
+if candidato_put then
+    memoria_put:set(1)
+else
+    memoria_put:set(0)
+end
+
+-- ==========================================
+-- 12. CONFIRMACAO
+-- ==========================================
+
+corpo_confirmacao_pct =
+corpo_pct >= corpo_confirmacao
+
+candle_confirmacao_alta =
+close > open and
+corpo_confirmacao_pct and
+close > close[1]
+
+candle_confirmacao_baixa =
+close < open and
+corpo_confirmacao_pct and
+close < close[1]
+
+rompe_dojo_alta =
+close > high[1]
+
+rompe_dojo_baixa =
+close < low[1]
+
+confirmacao_call =
+memoria_call[1] == 1 and
+candle_confirmacao_alta and
+(
+    not confirmar_rompimento or
+    rompe_dojo_alta
+)
+
+confirmacao_put =
+memoria_put[1] == 1 and
+candle_confirmacao_baixa and
+(
+    not confirmar_rompimento or
+    rompe_dojo_baixa
+)
+
+-- ==========================================
+-- 13. SINAIS FINAIS
+-- ==========================================
+
+sinal_call =
+confirmacao_call and
+not confirmacao_put
+
+sinal_put =
+confirmacao_put and
+not confirmacao_call
+
+-- ==========================================
+-- 14. MARCACAO VISUAL EXCLUSIVA
+-- ==========================================
+
+plot_shape(
+    candidato_call,
+    "POSSIVEL REVERSAO ALTA",
+    shape_style.circle,
+    shape_size.small,
+    cor_call,
+    shape_location.belowbar,
+    0,
+    "R?",
+    cor_call
+)
+
+plot_shape(
+    candidato_put,
+    "POSSIVEL REVERSAO BAIXA",
+    shape_style.circle,
+    shape_size.small,
+    cor_put,
+    shape_location.abovebar,
+    0,
+    "R?",
+    cor_put
+)
+
+-- ==========================================
+-- 15. MEMORIA DE ESTADO
+-- ==========================================
+
+estado_reversao = make_series()
+
+if sinal_call then
+
+    estado_reversao:set(1)
+
+elseif sinal_put then
+
+    estado_reversao:set(2)
+
+elseif candidato_call then
+
+    estado_reversao:set(3)
+
+elseif candidato_put then
+
+    estado_reversao:set(4)
+
+else
+
+    estado_reversao:set(0)
+
+end
